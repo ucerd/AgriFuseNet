@@ -1,145 +1,117 @@
-# AgriFuseNet
+# Sugarcane-PK v1.0: image dataset for sugarcane variety identification
 
-Background-free multi-organ feature fusion for image-based sugarcane variety identification, with
-leakage-free and session-aware evaluation.
+## Description
 
-The code isolates every organ (leaf blade, leaf top, bud, stalk cross-section) from its acquisition background,
-describes each organ with frozen deep features (and, for the leaf blade, with a dedicated encoder), and combines
-the organs of a specimen with a permutation-invariant organ-set network. It also provides the evaluation
-protocols and the diagnostics used to measure how much of a classifier's accuracy comes from the background or
-from the capture session rather than from the plant.
+Sugarcane-PK v1.0 contains 7,361 RGB photographs of five commercial sugarcane varieties grown in Punjab, Pakistan. The
+images show different parts of the plant, from single buds to whole stands in the field, and support research on variety
+identification, plant phenotyping and precision agriculture. MATLAB scripts that train and evaluate two baseline
+classifiers (ResNet-50 and MobileNetV2) are included.
 
-This repository accompanies the article *AgriFuseNet: Background-Free Multi-Organ Feature Fusion for Sugarcane
-Variety Identification under Leakage- and Session-Aware Evaluation* by Tassadaq Hussain and Kamran Younis
-(Centre for AI and Big Data, Namal University, Mianwali, Pakistan).
+## Dataset information
 
-## Method overview
+* **Images:** 7,361 JPEG files, RGB, 512 x 512 pixels.
+* **Varieties (class labels):** CP77-400, CPF-237, CPF-250, CPF-251 and CPF-253.
+* **Acquisition:** several mobile phones under natural daylight in the Mianwali and Bhakkar districts of Punjab,
+  Pakistan. Most images include a printed black-and-white reference board; the leaf-top images show a plain sheet.
+* **Categories:** eight, one folder each, with one subfolder per variety:
 
-| Stage | Module | Description |
-|---|---|---|
-| Curation | `agrifusenet/data.py` | Files whose content (SHA-256) occurs under more than one variety are removed. |
-| Leakage groups | `agrifusenet/data.py` | Union-find over byte-identical files, near-identical images (cosine similarity >= 0.985 of DINOv2 embeddings) and contiguous capture-order blocks of 10 images within each variety. |
-| Capture periods | `agrifusenet/data.py` | The capture sequence of every variety is divided into three contiguous periods. |
-| Colour segmentation | `agrifusenet/masks.py` | Hue/saturation gate, morphology and GrabCut refinement against the reference boards. |
-| SAM 3 segmentation | `agrifusenet/sam3.py` | Text-prompted Segment Anything 3; union of all instances above the score threshold, one retry at a lower threshold, colour mask as the last resort. |
-| Views | `agrifusenet/views.py` | Masked organ, background only, organ-free background cells, corner mosaic, rectified blade tiles, organ crop. |
-| Botanical descriptors | `agrifusenet/descriptors.py` | 164-D colour, vein-aligned texture (GLCM, LBP, Gabor), venation spectrum and morphometric descriptors computed on blade pixels only. |
-| Leaf-blade encoder | `agrifusenet/leaf_encoder.py` | Channel-wise attention fusion of the masked-blade embedding, the blade-tile embedding and the botanical descriptors, with modality dropout; 128-D code classified by an SVM. |
-| Organ-set fusion | `agrifusenet/organ_fusion.py` | Organ tokens with organ-type embeddings, masked mean (or attention) pooling over the organs present, organ dropout; late- and early-fusion baselines. |
-| Evaluation | `agrifusenet/evaluation.py` | Repeated stratified group k-fold, session-level and cross-board protocols, metrics, corrected resampled t-test. |
+| Folder | Content | CP77-400 | CPF-237 | CPF-250 | CPF-251 | CPF-253 | Total |
+|---|---|---|---|---|---|---|---|
+| `leafwidth` | Leaf blade | 200 | 200 | 199 | 200 | 182 | 981 |
+| `leavePattern` | Leaf top | 200 | 200 | 200 | 170 | 54 | 824 |
+| `buddataset` | Bud | 200 | 200 | 200 | 200 | 200 | 1000 |
+| `crossSection` | Stalk cross-section | 200 | 200 | 200 | 200 | 200 | 1000 |
+| `internodeDistance` | Internode | 200 | 200 | 200 | 200 | 200 | 1000 |
+| `individualSugarcane` | Whole stalk | 150 | 153 | 150 | 149 | 101 | 703 |
+| `bulk_Sugarcane_images` | Bulk cane | 200 | 126 | 200 | 201 | 28 | 755 |
+| `bulk_with_near_distance` | Bulk cane, near distance | 208 | 420 | 211 | 211 | 48 | 1098 |
+| **Total** | | 1558 | 1699 | 1560 | 1531 | 1013 | 7361 |
 
-## Data
+### Files
 
-The code is written for the public **Sugarcane-PK v1.0** dataset (Zenodo, DOI 10.5281/zenodo.18619387). Download
-and extract it; the dataset root is the folder that contains `metadata/samples.csv` and one folder per organ
-category (`leafwidth`, `leavePattern`, `buddataset`, `crossSection`, ...). No images are included here.
-
-## Installation
-
-```bash
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-pip install -e .
+```text
+Sugarcane_Varieties_Dataset.zip
+  Sugarcane_Varieties_Dataset/
+    <category>/<variety>/img_XXX.jpg    images
+    metadata/samples.csv, .parquet      one row per image
+    annotations/annotations_coco.json   image-level labels in COCO format
+    README/DATASET_CARD.md              dataset card
+load_dataset.m, train_resnet50.m, train_mobilenetv2.m, evaluate_model.m, plot_roc_comparison.m, run_all.m
 ```
 
-Segment Anything 3 is loaded from the Hugging Face Hub (`facebook/sam3`); accept the model licence on the Hub and
-log in (`huggingface-cli login`) before the first run. A CUDA GPU is required for SAM 3 and recommended for
-feature extraction and organ-set training; all other steps run on a CPU.
+`samples.csv` has the columns `sample_id`, `relative_path`, `feature_type` (category), `variety` (class label), `width`,
+`height`, `hash_sha256` and `split` (5,152 train, 1,104 validation and 1,105 test images). The COCO boxes cover the whole
+image; they carry the label and do not locate the organ.
 
-## Running the pipeline
+### Known limitations
 
-```bash
-export SUGARCANE_PK_ROOT=/path/to/Sugarcane_Varieties_Dataset
-bash run_pipeline.sh outputs
-```
+* The CPF-251 and CPF-253 folders of `internodeDistance` contain the same 200 images. In addition, 26 images of
+  `crossSection` and 2 of `buddataset` occur under more than one variety. The label of these images is ambiguous.
+* Some images are byte-identical copies, and copies can fall into different parts of the `split` column. Use
+  `hash_sha256` to find them and keep copies in the same part when you measure accuracy.
+* Images have no plant identifiers, so images of different organs cannot be linked to one plant.
 
-`run_pipeline.sh` lists every step in order. Each script also runs on its own and prints its options with
-`--help`. All files are written below `--out-dir` (default `outputs/`):
-
-```
-outputs/
-  masks/colour/...            colour masks of the leaf blade (mirrors the dataset tree)
-  masks/sam3/...              SAM 3 masks of the four organs
-  features/                   leaf_<backbone>.npz, leaf_descriptors.parquet, leaf_baseline34.parquet,
-                              frames_dinov2_s.npz, organ_crops_dinov2_s.npz, swap_*.npz / .parquet
-  groups/<category>.csv       leakage groups, capture periods, background boards (leaf blade)
-  background_swap/            counterfactual composites and their donor images
-  results/                    evaluation outputs (JSON / CSV)
-```
-
-## Scripts
+## Code information
 
 | Script | Purpose |
 |---|---|
-| `segment_colour.py` | Colour masks of one category. |
-| `segment_sam3.py` | SAM 3 masks; `--rank-prompts` ranks candidate concept prompts on a calibration subset. |
-| `extract_leaf_features.py` | Frozen backbone features of all leaf-blade views and of augmented copies (`dinov2_s`, `resnet50`, `convnext_t`, `effnet_b0`, `mobilenetv3`). |
-| `extract_descriptors.py` | 164-D botanical descriptors and the 34-D whole-image baseline descriptor. |
-| `extract_organ_features.py` | DINOv2 features of full frames and corner mosaics (`frames`) and of SAM 3 organ crops and background-only frames (`crops`). |
-| `build_groups.py` | Leakage groups, capture periods and background boards. |
-| `evaluate_leaf.py` | Any leaf-blade representation and classifier under the grouped, duplicate-only, random, session or cross-board protocol, optionally tested on background-swapped images. |
-| `evaluate_organ_views.py` | Balanced accuracy of the frame, corner, background and organ-crop views of each organ. |
-| `evaluate_organ_fusion.py` | Organ-set fusion, late and early fusion on identical specimens for every subset of organs. |
-| `background_swap.py` | Counterfactual composites (blade pasted onto another variety's board) and their features. |
-| `benchmark.py` | Inference cost of the leaf-blade encoder (CPU) and of the four-organ system (GPU). |
-| `compare_runs.py` | Corrected resampled t-test between two leaf-blade runs. |
+| `load_dataset.m` | Reads `samples.csv` and returns the training and test images. |
+| `train_resnet50.m`, `train_mobilenetv2.m` | Fine-tune a pretrained network for five epochs. |
+| `evaluate_model.m` | Confusion matrix, accuracy and per-class metrics. |
+| `plot_roc_comparison.m` | Macro-averaged ROC curves of both networks. |
+| `run_all.m` | Runs all steps. |
 
-### Examples
+## Usage instructions
 
-```bash
-A="--data-root $SUGARCANE_PK_ROOT --out-dir outputs"
+Download and extract `Sugarcane_Varieties_Dataset.zip`.
 
-# leaf-blade encoder and variants
-python scripts/evaluate_leaf.py $A --inputs leaf tiles descriptors --model encoder --name encoder
-python scripts/evaluate_leaf.py $A --inputs leaf tiles descriptors --model encoder --no-modality-dropout
-python scripts/evaluate_leaf.py $A --inputs leaf descriptors --model scalar-gate
-python scripts/evaluate_leaf.py $A --inputs leaf tiles descriptors --model encoder --head knn
-python scripts/evaluate_leaf.py $A --inputs leaf tiles descriptors --model encoder --descriptor-groups col glcm lbp gab ven
+**Python**
 
-# baselines and shortcut probes
-python scripts/evaluate_leaf.py $A --inputs full --model svm --name full_image
-python scripts/evaluate_leaf.py $A --inputs full baseline34 --model svm --reduce pca128
-python scripts/evaluate_leaf.py $A --inputs background_cells --model svm
-python scripts/evaluate_leaf.py $A --inputs leaf tiles descriptors --model encoder --protocol boards
+```python
+import pandas as pd
+from pathlib import Path
+from PIL import Image
 
-python scripts/compare_runs.py outputs/results/leaf/encoder.json outputs/results/leaf/full_image.json
-
-# organ-set fusion variants
-python scripts/evaluate_organ_fusion.py $A --protocol session --organ-dropout 0
-python scripts/evaluate_organ_fusion.py $A --protocol grouped --seeds 0,1,2,3,4 --leaf-encoder sam3-crop
-python scripts/evaluate_organ_fusion.py $A --protocol grouped --seeds 0,1,2,3,4 --pairing period
+root = Path("/path/to/Sugarcane_Varieties_Dataset")
+samples = pd.read_csv(root / "metadata" / "samples.csv")
+buds = samples[samples.feature_type == "buddataset"]
+image = Image.open(root / buds.relative_path.iloc[0])
+print(len(samples), len(buds), buds.variety.iloc[0], image.size)
 ```
 
-## Evaluation protocols
+**MATLAB**
 
-* **Grouped**: 5-fold stratified group cross-validation over leakage groups, repeated with five seeds.
-* **Session-level**: leave one capture period out (three splits); tests generalisation to unseen sessions.
-* **Cross-board** (leaf blade): train on one background board design, test on the other.
-* **Random**: ordinary stratified 5-fold cross-validation, which ignores leakage groups; for comparison only.
+1. Put the `.m` files in one folder and open it in MATLAB.
+2. In `run_all.m`, pass the metadata file and the dataset folder to `load_dataset`:
 
-Augmented copies are generated for training images only, and hyper-parameters are tuned inside the training
-part of each split. Multi-organ specimens are composed from images of one variety, one image per organ; training
-specimens are drawn from training images and test specimens from test images, with identical test specimens
-for all methods.
+   ```matlab
+   [imdsTrain, imdsTest, varieties] = load_dataset( ...
+       "/path/to/Sugarcane_Varieties_Dataset/metadata/samples.csv", ...
+       "/path/to/Sugarcane_Varieties_Dataset");
+   ```
 
-## Reproducibility notes
+3. Run `run_all`. Figures and metric tables are saved in the current folder.
 
-* All random choices are seeded (splits, augmentation, specimen draws, network initialisation).
-* Results on a GPU and on a CPU can differ slightly because of non-deterministic floating-point reductions.
-* Colour segmentation and feature extraction iterate over images in a fixed order (sorted relative paths). GrabCut
-  draws from OpenCV's global random-number generator and the augmentation stream is seeded once per run, so masks
-  and features should be computed for the full category in one run, as the scripts do.
+## Requirements
 
-## Citation
+* Python example: Python 3.10 or later with pandas and Pillow.
+* MATLAB scripts: MATLAB with the Deep Learning Toolbox, the Statistics and Machine Learning Toolbox, and the support
+  packages for ResNet-50 and MobileNet-v2. A GPU is recommended for training.
 
-If you use this code, please cite the software release (metadata in `CITATION.cff`) and the dataset:
+## Methodology
 
-* Hussain, T., Younis, K. (2026). AgriFuseNet: background-free multi-organ feature fusion for sugarcane variety
-  identification (version 1.0.0) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24151375
-* Hussain, T. (2026). Sugarcane-PK v1.0: A Scale-Referenced Dataset and MATLAB Implementation for Precision
-  Phenotyping of Pakistani Sugarcane Varieties [Dataset]. Zenodo. https://doi.org/10.5281/zenodo.18619387
+The baseline scripts use the `split` column, resize the images to 224 x 224 pixels, replace the last layers of an
+ImageNet-pretrained network with a five-class output and train it with Adam (batch size 32, five epochs). `load_dataset.m`
+uses the images of all categories together.
 
-## Licence
+## Citations
 
-Code: MIT (see `LICENSE`). The dataset and the pretrained models (DINOv2, ResNet50, ConvNeXt, EfficientNet,
-MobileNetV3, SAM 3) are subject to their own licences.
+Hussain, T. (2026). Sugarcane-PK v1.0: A Scale-Referenced Dataset and MATLAB Implementation for Precision Phenotyping of
+Pakistani Sugarcane Varieties [Dataset]. Zenodo. https://doi.org/10.5281/zenodo.18619387
+
+The dataset is used in AgriFuseNet (code: https://github.com/ucerd/AgriFuseNet).
+
+## License and contribution guidelines
+
+The dataset is released under the Creative Commons Attribution 4.0 licence (CC-BY-4.0). To report a wrong label or
+another problem, open an issue at https://github.com/ucerd/AgriFuseNet/issues and give the `sample_id` of the image.
